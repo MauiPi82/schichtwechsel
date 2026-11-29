@@ -539,7 +539,18 @@ function toolBlocks(L, layer) {
 }
 
 /* ---------- Stations, airlock, rail ---------- */
-function stations(L, layer, s, lang, hideNext) {
+function stations(L, layer, s, lang, hideNext, playerX, playerY) {
+  // Keep the sign near its port, including while the player walks between tiles.
+  function labelX(center, top, width) {
+    const half = width / 2;
+    const x = clamp(center, half + 2, WW - half - 2);
+    if (top + 11 <= playerY - 6 || top >= playerY + 28 ||
+        x + half <= playerX + 1 || x - half >= playerX + 32) return x;
+    const left = playerX - half - 1, right = playerX + 34 + half;
+    if (left - half < 2) return right;
+    if (right + half > WW - 2) return left;
+    return x < playerX + 16 ? left : right;
+  }
   // The next station lies in the other shift: its place shows as a dashed outline, so you know where to shift.
   const nx = L.stations[s.got];
   if (nx && nx.layer !== layer && !L.intro) {
@@ -550,7 +561,7 @@ function stations(L, layer, s, lang, hideNext) {
     const label = `${s.got + 1} · ${def ? def[lang].toUpperCase() : ''} · ${other}`;
     ctx.font = '400 8px "Silkscreen", monospace';
     const lw = ctx.measureText(label).width + 8, ly = py - 14 < FY ? py + 34 : py - 14;
-    const lx = clamp(px + 16, lw / 2 + 2, WW - lw / 2 - 2);
+    const lx = labelX(px + 16, ly, lw);
     R('rgba(10,12,18,.75)', lx - lw / 2, ly, lw, 11);
     text(label, lx, ly + 1, {align: 'center', color: nx.layer ? '#ffcf5a' : '#9fe0ff'});
   }
@@ -578,7 +589,8 @@ function stations(L, layer, s, lang, hideNext) {
       const blocked = ['M', '#'].includes(tileAt(L, layer, st.x, st.y - 1));
       const lw = ctx.measureText(label).width + 8, side = blocked && st.y >= C.H - 2;
       const bob = Math.round(Math.sin(F / 12) * 2), ly = (side ? py + 10 : blocked ? py + 34 : py - 14) + bob;
-      const lx = side ? (st.x < C.W / 2 ? px + 34 + lw / 2 : px - 2 - lw / 2) : px + 16;
+      const center = side ? (st.x < C.W / 2 ? px + 34 + lw / 2 : px - 2 - lw / 2) : px + 16;
+      const lx = labelX(center, ly, lw);
       R(night ? 'rgba(30,20,6,.92)' : 'rgba(10,16,26,.88)', lx - lw / 2, ly, lw, 11);
       R(night ? '#ffcf5a' : '#7fd0ff', lx - lw / 2, ly + 10, lw, 1);
       text(label, lx, ly + 1, {align: 'center', color: night ? '#ffcf5a' : '#e9eef5'});
@@ -663,6 +675,21 @@ function bunny(px, py, face, walk, c, o = {}) {
   ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.ellipse(px + 16, py + 30, 9, 3, 0, 0, 7); ctx.fill();
   const y = py - tall;
   const side = face === 'left' || face === 'right', dir = face === 'left' ? -1 : 1;
+  if (c === SUIT.day) {
+    const ink = '#49576a';
+    R(ink, px + (side ? 11 : 10), y - 1, side ? 11 : 12, 13);
+    R(ink, px + (side ? 10 : 9), y, side ? 13 : 14, 11);
+    R(ink, px + (side ? 10 : 8), y + 10, side ? 12 : 16, 14);
+    if (side) {
+      R(ink, px + 12 + sw, y + 23, 7, 8);
+      R(ink, px + 13 - sw, y + 23, 7, 8);
+    } else {
+      R(ink, px + 5, y + 11 + sw, 5, 13);
+      R(ink, px + 22, y + 11 - sw, 5, 13);
+      R(ink, px + 10, y + 23, 6, 8);
+      R(ink, px + 16, y + 23, 6, 8);
+    }
+  }
   // legs and boot covers
   const lA = Math.max(0, sw), lB = Math.max(0, -sw);
   if (side) {
@@ -1047,7 +1074,7 @@ function draw(c, s, o) {
   }
   // The rail hangs over the floor, but the station labels stay readable above it.
   rail(L, layer);
-  stations(L, layer, s, o.lang, o.hideNext);
+  stations(L, layer, s, o.lang, o.hideNext, ppx, ppy);
   if (o.lockerSpot) glowSpot(o.lockerSpot[0] * T, FY + o.lockerSpot[1] * T);
   if (o.reticle && night && window.SchichtOdenchip) {
     const rx = o.reticle.x * T, ry = FY + o.reticle.y * T, bob = Math.round(Math.sin(F / 14) * 2);
