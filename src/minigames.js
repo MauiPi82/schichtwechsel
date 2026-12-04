@@ -61,7 +61,10 @@ function frame(m, title, help) {
   R('#0d111a', PX, y0 + 12, PW, PH - 28);
   R('#141a28', PX, y0 + PH - 16, PW, 16);
   const done = m.phase === 'result';
-  text(done ? (m.retried ? L('SHIFT: WEITER', 'SHIFT: CONTINUE') : L('SHIFT: WEITER · ENTER: NOCHMAL', 'SHIFT: CONTINUE · ENTER: AGAIN')) : help, PX + PW / 2, y0 + PH - 12, {align: 'center', color: done ? '#8c93a8' : '#e9e4d6', max: PW - 12});
+  // The first time a step is played, a help line that asks for SHIFT glows, so the key is not missed.
+  const glow = !done && m.novice && /SHIFT/.test(help || '');
+  if (glow) { const a = 0.18 + 0.14 * Math.sin(m.ft / 7); ctx.fillStyle = `rgba(255,180,58,${a})`; ctx.fillRect(PX, y0 + PH - 16, PW, 16); }
+  text(done ? (m.retried ? L('SHIFT: WEITER', 'SHIFT: CONTINUE') : L('SHIFT: WEITER · ENTER: NOCHMAL', 'SHIFT: CONTINUE · ENTER: AGAIN')) : help, PX + PW / 2, y0 + PH - 12, {align: 'center', color: done ? '#8c93a8' : glow ? '#ffe2a8' : '#e9e4d6', max: PW - 12});
   ctx.save(); ctx.beginPath(); ctx.rect(PX, y0 + 12, PW, PH - 28); ctx.clip();
   return {x: PX, y: y0 + 12, w: PW, h: PH - 28, y0};
 }
@@ -990,7 +993,7 @@ function skip(m) {
 }
 function create(type, o = {}) {
   // With brief, the step first explains itself and starts on SHIFT.
-  const m = {type, variant: o.variant || null, t: 0, ft: 0, phase: o.brief ? 'brief' : 'play', score: 0, values: {}, closed: false, resultT: 0, sfx: o.sfx || (() => {})};
+  const m = {type, variant: o.variant || null, t: 0, ft: 0, phase: o.brief ? 'brief' : 'play', score: 0, values: {}, closed: false, resultT: 0, sfx: o.sfx || (() => {}), novice: !!o.novice};
   GAMES[type].init(m, o);
   return m;
 }

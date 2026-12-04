@@ -753,6 +753,11 @@ let reading = null, procFast = false, seenProc = new Set();
 // The quiet scares of the late hours: one shadow too many, your own shadow lagging behind.
 let selfTrail = [], extra = null, extraDone = false;
 try { const v = JSON.parse(store.get('seenproc') || '[]'); if (Array.isArray(v)) seenProc = new Set(v); } catch (_) { /* fresh */ }
+let seenMini = new Set();
+try { const v = JSON.parse(store.get('seenmini') || '[]'); if (Array.isArray(v)) seenMini = new Set(v); } catch (_) { /* fresh */ }
+// Until the very first change of shift, the SHIFT key shows itself in the first hour that needs it.
+let shiftedEver = store.get('shifted') === '1';
+const shiftCue = () => !shiftedEver && !introMode && levelIndex >= 1 && mode === 'play' && hintT > 240;
 let lockerT = 0, lockerDone = false, noteSrc = null, clockedIn = false;
 // Gowning: six pieces, GOWN_STEP frames each; the suit covers you from the top during the first four.
 const GOWN_STEP = 30, GOWN_REVEAL = [0.24, 0.36, 0.84, 1];
@@ -781,7 +786,10 @@ function saveLot() { store.set('lot', JSON.stringify(lot)); }
 function newLot() { lot = {s: {}, v: {}}; saveLot(); }
 const lotYield = () => window.SchichtMini ? window.SchichtMini.yieldOf(lot) : 97;
 function startMini(type, variant, brief = true) {
-  mini = window.SchichtMini.create(type, {lot, brief, variant, sfx: n => audio.sfx(n === 'good' ? 'station' : n === 'meh' ? 'tool-wait' : n)});
+  // A step played for the first time lets its SHIFT line glow; from the second time on it is plain.
+  const novice = !seenMini.has(type);
+  if (novice) { seenMini.add(type); store.set('seenmini', JSON.stringify([...seenMini])); }
+  mini = window.SchichtMini.create(type, {lot, brief, variant, novice, sfx: n => audio.sfx(n === 'good' ? 'station' : n === 'meh' ? 'tool-wait' : n)});
   mode = 'mini'; miniPressed = false;
 }
 function endMini() {
@@ -1104,7 +1112,7 @@ function doStep(action) {
     // Only in the first hours: later the player knows.
     if (levelIndex <= 2 && C.walkable(state.level, o, state.x, state.y) && C.walkable(state.level, o, state.x + dx, state.y + dy)) shiftHintT = 120;
   }
-  if (state.events.includes('shift')) shiftHintT = 0;
+  if (state.events.includes('shift')) { shiftHintT = 0; if (!shiftedEver && !introMode) { shiftedEver = true; store.set('shifted', '1'); } }
   // From one o'clock, once an hour, by day: a fourth shadow a few tiles away, for two seconds.
   if (!introMode && !extraDone && levelIndex >= 3 && state.layer === 0 && state.step >= 14 + (levelIndex * 7) % 12) {
     const L = state.level, spots = [];
@@ -1531,7 +1539,7 @@ function renderPlay() {
   if (shake > 0) ctx.translate(Math.round((hash(frame * 3) - 0.5) * shake * 0.8), Math.round((hash(frame * 5) - 0.5) * shake * 0.6));
   const rt = state.level.reticle && !state.reticle && !introMode && !found.has(LEVELS[levelIndex].id) ? state.level.reticle : null;
   window.SchichtWorld.draw(ctx, state, {reticle: rt, reticleN: levelIndex,k: mode === 'play' ? k : 1, frame, reduced, lang, enemies: introGhosts() || state.enemies.map(enemyPos),
-    playerVisible: cheatSafe || !(state.step < state.safeUntil && (frame >> 2) % 2), shiftHint: shiftHintT > 0 && !introMode, civilian: introMode && !suited, gownSpot: introMode && lockerDone && !suited && mode !== 'gown', ...gownView(),
+    playerVisible: cheatSafe || !(state.step < state.safeUntil && (frame >> 2) % 2), shiftHint: (shiftHintT > 0 || shiftCue()) && !introMode, civilian: introMode && !suited, gownSpot: introMode && lockerDone && !suited && mode !== 'gown', ...gownView(),
     lockerDone: introMode && lockerDone, lockerSpot: introMode && clockedIn && !lockerDone && mode !== 'locker' ? INTRO.locker.at : null,
     clockSpot: introMode && !clockedIn && mode !== 'process', hideNext: introMode && !showerDone,
     locker: introMode && (mode === 'locker' || (mode === 'note' && noteSrc === 'locker')) ? {no: INTRO.locker.no, t: mode === 'locker' ? lockerT : 99} : null,
@@ -1985,6 +1993,7 @@ function renderEnding() {
 
 function render() {
   hot = [];
+  if (isTouch) { const on = mode === 'play' && !introMode && (shiftHintT > 0 || shiftCue()); if (padShift.classList.contains('cue') !== on) padShift.classList.toggle('cue', on); }
   renderMode();
   // The hand pointer follows what is on screen now, also when a menu changes under a still mouse.
   if (pointerAt) { const c = hotAt(pointerAt) ? 'pointer' : ''; if (cv.style.cursor !== c) cv.style.cursor = c; }
