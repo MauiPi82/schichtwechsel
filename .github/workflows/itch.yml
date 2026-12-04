@@ -64,13 +64,19 @@ jobs:
           path: build/schichtwechsel-itch.zip
           retention-days: 30
 
+      # During the Game Off voting (until 1 January 2027, 13:37 PST) the jam version stays as it is: a push only
+      # tests and builds. A critical fix can still go up on purpose: Actions -> itch -> Run workflow, and a note on the page.
       - name: Check the upload key
         id: key
         env:
           BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          EVENT: ${{ github.event_name }}
         run: |
           if [ -z "$BUTLER_API_KEY" ]; then
             echo "::notice::Secret BUTLER_API_KEY is missing, upload skipped. Setup: docs/STORE_PAGE.md"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = "push" ] && [ "$(date -u +%s)" -lt "$(date -u -d '2027-01-01T21:37:00Z' +%s)" ]; then
+            echo "::notice::Game Off voting is running until 2027-01-01 21:37 UTC: no upload on push. For a critical fix run this workflow by hand."
             echo "present=false" >> "$GITHUB_OUTPUT"
           else
             echo "present=true" >> "$GITHUB_OUTPUT"
