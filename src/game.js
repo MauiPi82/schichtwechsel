@@ -151,6 +151,36 @@ function txt(s, x, y, o = {}) {
   ctx.fillStyle = o.color || '#e9e4d6'; ctx.fillText(s, Math.round(x), Math.round(y), o.max || W - 8);
 }
 
+/* ---------- Menu lines you can click ---------- */
+// Every frame the menus register where their clickable lines are; a click or tap there runs the line,
+// and under the mouse the line lights up and the pointer becomes a hand.
+let hot = [], pointerAt = null;
+function textWidth(s, o = {}) {
+  ctx.font = `${o.italic ? 'italic ' : ''}${o.weight || 400} ${o.size || 8}px "${o.font || 'Silkscreen'}", ui-monospace, monospace`;
+  return Math.min(ctx.measureText(s).width, o.max || W - 8);
+}
+function hotAt(p) { return p && hot.find(h => p[0] >= h.x && p[0] < h.x + h.w && p[1] >= h.y && p[1] < h.y + h.h); }
+// A line of text that acts when clicked. Returns true while the mouse is over it.
+function link(s, x, y, o, act) {
+  const w = textWidth(s, o), size = o.size || 8, x0 = o.align === 'center' ? x - w / 2 : o.align === 'right' ? x - w : x;
+  const box = {x: x0 - 3, y: y - 2, w: w + 6, h: size + 4, act};
+  hot.push(box);
+  const over = !isTouch && hotAt(pointerAt) === box;
+  txt(s, x, y, over ? {...o, color: o.hover || '#ffcf5a'} : o);
+  if (over) R(o.hover || '#ffcf5a', Math.round(x0), y + size + 1, Math.round(w), 1);
+  return over;
+}
+// Several parts on one centred line, "a · b · c"; parts with an action are links, the others plain text.
+function linkRow(parts, cx, y, o) {
+  const sep = ' · ', widths = parts.map(([s]) => textWidth(s, o)), sepW = textWidth(sep, o);
+  let x = cx - (widths.reduce((a, b) => a + b, 0) + sepW * (parts.length - 1)) / 2;
+  parts.forEach(([s, act], i) => {
+    if (i) { txt(sep, x, y, {...o, align: 'left'}); x += sepW; }
+    if (act) link(s, x, y, {...o, align: 'left'}, act); else txt(s, x, y, {...o, align: 'left'});
+    x += widths[i];
+  });
+}
+
 /* ---------- Audio ---------- */
 const audio = {
   ctx: null, on: store.get('sound') !== 'off', vol: (v => Number.isFinite(v) ? clamp(v / 100, 0, 1) : 0.8)(parseFloat(store.get('volume') ?? 80)), master: null, layer: 0, noise: null, radioNext: 0, radioPos: 0,
@@ -626,15 +656,20 @@ cv.addEventListener('pointerdown', e => {
   window.focus(); audio.unlock();
   if (padEdit) return;
   if (blurHold) { blurHold = false; return; }
-  // On the title, the two small lines are buttons too: a new night, and the shift log.
-  if (mode === 'title' && isTouch && veilPhase !== 'out') {
-    const y = (e.clientY - cv.getBoundingClientRect().top) / cv.clientHeight * H;
-    if (progress > 0 && Math.abs(y - 137) < 6) { progress = 0; store.set('level', 0); transition(startCinema, 36, 1); return; }
-    if ((progress > 0 || Object.keys(lot.s).length) && Math.abs(y - 149) < 6) { bookSel = Math.min(progress, levelIndex); transition(() => { mode = 'book'; }, 16, 16); return; }
-  }
+  // A menu line under the finger or the mouse acts by itself.
+  const hit = veilPhase !== 'out' && hotAt(gamePoint(e));
+  if (hit) { hit.act(); return; }
   // A tap is the confirm key: in a minigame it starts and continues (SHIFT), elsewhere it acts as ENTER.
   if (mode === 'mini') press('shift'); else if (mode !== 'play') press('enter');
 });
+function gamePoint(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; }
+// With a mouse the menu lines light up under the pointer.
+cv.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch') return;
+  pointerAt = gamePoint(e);
+  cv.style.cursor = hotAt(pointerAt) ? 'pointer' : '';
+});
+cv.addEventListener('pointerleave', () => { pointerAt = null; cv.style.cursor = ''; });
 ['pointerup', 'touchend', 'click'].forEach(n => document.addEventListener(n, () => audio.unlock(), {passive: true}));
 // Gamepad: stick or d-pad to move, A or a shoulder button to shift, Start to pause.
 let padPrev = {};
@@ -1803,6 +1838,8 @@ function renderBook() {
   txt(`${yNow}${bestYield() !== null ? `   ${lang === 'de' ? 'BESTE' : 'BEST'} ${bestYield()} %` : ''}`, W - 6, 4, {align: 'right', color: '#c9a15a'});
   LEVELS.forEach((def, i) => {
     const y = 21 + i * 13, open = i <= openUpTo(), sel = i === bookSel;
+    hot.push({x: 4, y: y - 2, w: W - 8, h: 12, act: () => { if (bookSel === i) press('enter'); else bookSel = i; }});
+    if (!sel && !isTouch && pointerAt && pointerAt[1] >= y - 2 && pointerAt[1] < y + 10) R('rgba(255,255,255,.05)', 4, y - 2, W - 8, 12);
     if (sel) { R('rgba(255,207,90,.12)', 4, y - 2, W - 8, 12); R('#ffcf5a', 4, y - 2, 2, 12); }
     const dim = open ? '#e9e4d6' : '#3a4058';
     txt(def.time, 12, y, {color: open ? '#9fe0ff' : '#3a4058'});
@@ -1820,6 +1857,7 @@ function renderBook() {
   });
   if (found.size >= LEVELS.length) {
     const y = 21 + LEVELS.length * 13, sel = bookSel === LEVELS.length;
+    hot.push({x: 4, y: y - 2, w: W - 8, h: 12, act: () => { if (bookSel === LEVELS.length) press('enter'); else bookSel = LEVELS.length; }});
     if (sel) { R('rgba(159,224,255,.12)', 4, y - 2, W - 8, 12); R('#9fe0ff', 4, y - 2, 2, 12); }
     txt('06:00', 12, y, {color: '#ffcf5a'}); txt(lang === 'de' ? 'Odenchip · alle acht Retikel' : 'Odenchip · all eight reticles', 46, y, {color: '#ffcf5a', font: 'IBM Plex Sans', size: 8, max: 150});
   }
@@ -1831,14 +1869,14 @@ function renderBook() {
   // The selected hour in words.
   if (bookSel === LEVELS.length) {
     txt(lang === 'de' ? 'Die Nacht mit allen acht Retikeln: das Ende, in dem alle vier hinauskommen.' : 'The night with all eight reticles: the ending where all four get out.', W / 2, 150, {align: 'center', color: '#c9c2ae', font: 'IBM Plex Sans', size: 7, max: W - 16});
-    txt(lang === 'de' ? '↑ ↓ WÄHLEN · SHIFT: ANSEHEN · B: ZURÜCK' : '↑ ↓ CHOOSE · SHIFT: WATCH · B: BACK', W / 2, 163, {align: 'center', color: '#8c93a8'});
+    linkRow(lang === 'de' ? [['↑ ↓ WÄHLEN'], ['SHIFT: ANSEHEN', () => press('enter')], ['B: ZURÜCK', () => transition(() => { mode = 'title'; }, 16, 16)]] : [['↑ ↓ CHOOSE'], ['SHIFT: WATCH', () => press('enter')], ['B: BACK', () => transition(() => { mode = 'title'; }, 16, 16)]], W / 2, 163, {color: '#8c93a8'});
     return;
   }
   const def = LEVELS[bookSel], parts = (def.route || []).map(stepKey).filter(p => STEP_NAME[p] && lot.s[p] !== undefined)
     .map(p => `${STEP_NAME[p][lang === 'de' ? 0 : 1]} ${window.SchichtMini.grade(lot.s[p]).word} −${lossOf(lot.s[p])} %`);
   txt(parts.join(' · ') || (bookSel <= openUpTo() ? (lang === 'de' ? 'In dieser Stunde ist noch nichts gespielt.' : 'Nothing played in this hour yet.') : (lang === 'de' ? 'Diese Stunde kommt später in der Nacht.' : 'This hour comes later in the night.')),
     W / 2, 150, {align: 'center', color: '#c9c2ae', font: 'IBM Plex Sans', size: 7, max: W - 16});
-  txt(lang === 'de' ? '↑ ↓ WÄHLEN · SHIFT: STUNDE SPIELEN · B: ZURÜCK' : '↑ ↓ CHOOSE · SHIFT: PLAY HOUR · B: BACK', W / 2, 163, {align: 'center', color: '#8c93a8'});
+  linkRow(lang === 'de' ? [['↑ ↓ WÄHLEN'], ['SHIFT: STUNDE SPIELEN', () => press('enter')], ['B: ZURÜCK', () => transition(() => { mode = 'title'; }, 16, 16)]] : [['↑ ↓ CHOOSE'], ['SHIFT: PLAY HOUR', () => press('enter')], ['B: BACK', () => transition(() => { mode = 'title'; }, 16, 16)]], W / 2, 163, {color: '#8c93a8'});
 }
 
 function renderTitle() {
@@ -1867,19 +1905,32 @@ function renderTitle() {
   R('#e9eef5', split, 30, 1, 40);
   txt(t().sub, W / 2, 72, {align: 'center', color: '#8c93a8'});
   txt(t().tagline, W / 2, 84, {align: 'center', color: '#c9c2ae', font: 'IBM Plex Sans', size: 8});
-  if ((frame >> 5) % 2) txt(t().press, W / 2, 98, {align: 'center', size: 16, font: 'Pixelify Sans', weight: 700, color: '#ffcf5a', shadow: '#3a2200'});
+  // The blinking call to start is a button too; under the mouse it stops blinking and turns white.
+  { const o = {align: 'center', size: 16, font: 'Pixelify Sans', weight: 700, color: '#ffcf5a', shadow: '#3a2200'}, w = textWidth(t().press, o);
+    const box = {x: W / 2 - w / 2 - 3, y: 96, w: w + 6, h: 20, act: () => press('enter')};
+    hot.push(box);
+    const over = !isTouch && hotAt(pointerAt) === box;
+    if (over || (frame >> 5) % 2) txt(t().press, W / 2, 98, over ? {...o, color: '#ffffff'} : o); }
   if (!isTouch) txt(t().orSpace, W / 2, 112, {align: 'center', color: '#9aa6b5'});
   if (progress > 0) {
-    txt(`${t().resume} ${LEVELS[progress].time}`, W / 2, 124, {align: 'center', color: '#c9c2ae'});
-    txt(isTouch ? `${t().fresh.replace(/^N: /, '').toUpperCase()} ▸` : t().fresh, W / 2, 134, {align: 'center', color: isTouch ? '#9fe0ff' : '#6b7190'});
+    link(`${t().resume} ${LEVELS[progress].time}`, W / 2, 124, {align: 'center', color: '#c9c2ae'}, () => press('enter'));
+    link(isTouch ? `${t().fresh.replace(/^N: /, '').toUpperCase()} ▸` : t().fresh, W / 2, 134, {align: 'center', color: isTouch ? '#9fe0ff' : '#6b7190'},
+      () => { audio.unlock(); progress = 0; store.set('level', 0); transition(startCinema, 36, 1); });
   }
   txt(t().credit, W / 2, H - 10, {align: 'center', color: '#6b7190', font: 'IBM Plex Sans', size: 7});
   txt('v' + BUILD, W - 3, 3, {align: 'right', color: '#2c3248', font: 'IBM Plex Sans', size: 6, shadow: null});
   // In an iframe the keyboard only arrives after a click into the game.
   if (embedded && !document.hasFocus() && (frame >> 5) % 2) txt(lang === 'de' ? 'INS SPIEL KLICKEN' : 'CLICK INTO THE GAME', W / 2, 157, {align: 'center', color: '#9fe0ff'});
-  if (embedded) txt(lang === 'de' ? 'L: ENGLISH · M: TON' : 'L: DEUTSCH · M: SOUND', W - 4, H - 20, {align: 'right', color: '#8c93a8', font: 'IBM Plex Sans', size: 7, shadow: null});
-  txt(lang === 'de' ? `T: Tempo ${easy ? 'ruhig' : 'normal'}` : `T: pace ${easy ? 'calm' : 'normal'}`, 4, H - 20, {color: easy ? '#9fe0ff' : '#8c93a8', font: 'IBM Plex Sans', size: 7, shadow: null});
-  if (progress > 0 || Object.keys(lot.s).length || CHEAT) txt(isTouch ? (lang === 'de' ? 'SCHICHTBUCH ▸' : 'SHIFT LOG ▸') : (lang === 'de' ? 'B: SCHICHTBUCH' : 'B: SHIFT LOG'), W / 2, 146, {align: 'center', color: isTouch ? '#9fe0ff' : '#6b7190'});
+  if (embedded) {
+    const o = {color: '#8c93a8', font: 'IBM Plex Sans', size: 7, shadow: null}, a = lang === 'de' ? 'L: ENGLISH' : 'L: DEUTSCH', b = lang === 'de' ? 'M: TON' : 'M: SOUND';
+    const wb = textWidth(b, o), ws = textWidth(' · ', o);
+    link(b, W - 4, H - 20, {...o, align: 'right'}, () => { audio.unlock(); audio.toggle(); });
+    txt(' · ', W - 4 - wb, H - 20, {...o, align: 'right'});
+    link(a, W - 4 - wb - ws, H - 20, {...o, align: 'right'}, () => { lang = lang === 'de' ? 'en' : 'de'; store.set('lang', lang); applyLanguage(); });
+  }
+  link(lang === 'de' ? `T: Tempo ${easy ? 'ruhig' : 'normal'}` : `T: pace ${easy ? 'calm' : 'normal'}`, 4, H - 20, {color: easy ? '#9fe0ff' : '#8c93a8', font: 'IBM Plex Sans', size: 7, shadow: null}, () => toggleEasy());
+  if (progress > 0 || Object.keys(lot.s).length || CHEAT) link(isTouch ? (lang === 'de' ? 'SCHICHTBUCH ▸' : 'SHIFT LOG ▸') : (lang === 'de' ? 'B: SCHICHTBUCH' : 'B: SHIFT LOG'), W / 2, 146, {align: 'center', color: isTouch ? '#9fe0ff' : '#6b7190'},
+    () => { audio.unlock(); bookSel = Math.min(openUpTo(), levelIndex); transition(() => { mode = 'book'; }, 16, 16); });
   if (CHEAT) txt('CHEAT · N: STUNDE GESCHAFFT · U: UNVERWUNDBAR · O: ALLE RETIKEL · B: JEDE STUNDE · E/F: ENDEN', W / 2, 3, {align: 'center', color: '#c9a5ff', max: W - 60});
   if (store.get('odenchip') === '1') {
     ctx.save(); ctx.translate(20, 20); ctx.scale(0.06, 0.06); ctx.translate(-window.SchichtOdenchip.PK.cx, -window.SchichtOdenchip.PK.cy);
@@ -1933,7 +1984,10 @@ function renderEnding() {
 }
 
 function render() {
+  hot = [];
   renderMode();
+  // The hand pointer follows what is on screen now, also when a menu changes under a still mouse.
+  if (pointerAt) { const c = hotAt(pointerAt) ? 'pointer' : ''; if (cv.style.cursor !== c) cv.style.cursor = c; }
   if (veil > 0) {
     ctx.setTransform(Z, 0, 0, Z, 0, 0);
     const v = veil * veil * (3 - 2 * veil);
@@ -1987,9 +2041,10 @@ function renderMode() {
     // A solid panel: nothing of the room (labels, beams) shows through the text.
     R('rgba(8,10,16,.96)', W / 2 - 100, 62, 200, 66); R('#ffcf5a', W / 2 - 100, 62, 200, 1);
     txt(t().paused, W / 2, 70, {align: 'center', size: 16, font: 'Pixelify Sans', weight: 700, color: '#ffcf5a'});
-    txt(t().pausedHint, W / 2, 96, {align: 'center', color: '#c9c2ae'});
-    txt(t().retry, W / 2, 107, {align: 'center', color: '#8c93a8'});
-    txt(isTouch ? (lang === 'de' ? '≡: HAUPTMENÜ · ANTIPPEN: WEITER' : '≡: MAIN MENU · TAP: RESUME') : t().home, W / 2, 117, {align: 'center', color: '#8c93a8', max: 196});
+    link(t().pausedHint, W / 2, 96, {align: 'center', color: '#c9c2ae'}, () => { mode = 'play'; });
+    if (!introMode) link(t().retry, W / 2, 107, {align: 'center', color: '#8c93a8'}, () => { checkpoint = null; startLevel(levelIndex); });
+    if (isTouch) txt(lang === 'de' ? '≡: HAUPTMENÜ · ANTIPPEN: WEITER' : '≡: MAIN MENU · TAP: RESUME', W / 2, 117, {align: 'center', color: '#8c93a8', max: 196});
+    else link(t().home, W / 2, 117, {align: 'center', color: '#8c93a8', max: 196}, () => menu());
   }
 }
 
