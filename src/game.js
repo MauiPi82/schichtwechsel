@@ -183,7 +183,7 @@ function linkRow(parts, cx, y, o) {
 
 /* ---------- Audio ---------- */
 const audio = {
-  ctx: null, on: store.get('sound') !== 'off', vol: (v => Number.isFinite(v) ? clamp(v / 100, 0, 1) : 0.8)(parseFloat(store.get('volume') ?? 80)), master: null, layer: 0, noise: null, radioNext: 0, radioPos: 0,
+  ctx: null, on: store.get('sound') !== 'off', vol: (v => Number.isFinite(v) ? clamp(v / 100, 0, 1) : 0.8)(parseFloat(store.get('volume') ?? 80)), master: null, layer: 0, noise: null, radioNext: 0, radioPos: 0, radioSong: 1,
   unlock() {
     if (this.ctx) { if (this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -198,13 +198,14 @@ const audio = {
     this.dayBus.connect(this.master); this.nightBus.connect(this.master);
     this.nightBus.gain.value = 0;
     // Day: air handlers and mains hum. Night: the same air, lower, and a detuned drone.
-    this.loopNoise(500, 0.05, this.dayBus);
-    this.osc('sine', 100, 0.012, this.dayBus);
-    this.loopNoise(170, 0.09, this.nightBus);
+    // The air sits under the radio, not over it: measured, the radio was 10 dB below the hiss by day, 18 at night.
+    this.loopNoise(500, 0.025, this.dayBus);
+    this.osc('sine', 100, 0.006, this.dayBus);
+    this.loopNoise(170, 0.05, this.nightBus);
     const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 240; lp.connect(this.nightBus);
-    this.osc('sawtooth', 55, 0.025, lp); this.osc('sawtooth', 55.7, 0.025, lp);
+    this.osc('sawtooth', 55, 0.016, lp); this.osc('sawtooth', 55.7, 0.016, lp);
     // Radio: a speaker-shaped band, plus a slow echo for the night version.
-    this.radio = a.createGain(); this.radio.gain.value = 0.09;
+    this.radio = a.createGain(); this.radio.gain.value = 0.2;
     const band = a.createBiquadFilter(); band.type = 'bandpass'; band.frequency.value = 1400; band.Q.value = 0.6;
     this.radio.connect(band); band.connect(this.master);
     this.paBus = a.createGain(); this.paBus.gain.value = 1; this.paBus.connect(band);
@@ -231,8 +232,10 @@ const audio = {
     this.dayBus.gain.setTargetAtTime(layer ? 0 : 1, now, 0.03);
     this.nightBus.gain.setTargetAtTime(layer ? 1 : 0, now, 0.03);
     this.echoOut.gain.setTargetAtTime(layer ? 0.7 : 0, now, 0.05);
-    this.radio.gain.setTargetAtTime(mode === 'title' || mode === 'card' ? 0.05 : layer ? 0.07 : 0.09, now, 0.05);
+    this.radio.gain.setTargetAtTime(mode === 'title' || mode === 'card' ? 0.12 : layer ? 0.17 : 0.2, now, 0.05);
   },
+  // Each hour tunes in to its own song; the playlist then goes on by itself.
+  radioHour(i) { const k = HOUR_SONG[i] ?? i % RADIO_SONGS.length; if (this.radioSong % RADIO_SONGS.length !== k) { this.radioSong = k; this.radioPos = 0; } },
   toggle() {
     this.on = !this.on; store.set('sound', this.on ? 'on' : 'off');
     if (this.master) this.master.gain.value = this.on ? this.vol : 0;
@@ -310,8 +313,8 @@ const audio = {
       g.gain.setTargetAtTime(0.7, ts, 0.012); g.gain.setTargetAtTime(0.0001, ts + sy.len * 0.75, 0.025);
     }
     o.start(v0); o.stop(v0 + dur + 0.4);
-    const norm = this.layer ? 0.07 : 0.09;
-    this.radio.gain.setTargetAtTime(0.012, t0, 0.15); this.radio.gain.setTargetAtTime(norm, v0 + dur + 0.6, 0.6);
+    const norm = this.layer ? 0.17 : 0.2;
+    this.radio.gain.setTargetAtTime(0.025, t0, 0.15); this.radio.gain.setTargetAtTime(norm, v0 + dur + 0.6, 0.6);
   },
   // An old wall telephone: the bell hammer at 25 strokes a second, three rings, the last one cut short.
   ring(pan) {
@@ -421,7 +424,15 @@ const audio = {
     if (this.radioNext < this.ctx.currentTime) this.radioNext = this.ctx.currentTime + 0.05;
     const beat = 60 / 100;
     while (this.radioNext < this.ctx.currentTime + 0.4) {
-      const [note, len, chord] = RADIO[this.radioPos % RADIO.length];
+      const song = RADIO_SONGS[this.radioSong % RADIO_SONGS.length];
+      if (this.radioPos >= song.length) {
+        // Between two songs the station drifts for a moment: a little static, then the next song.
+        this.burst(this.radioNext + 0.3, 1.6, 0.05, 'bandpass', 2600, 0.8, undefined, this.radio);
+        this.burst(this.radioNext + 2.2, 0.5, 0.03, 'bandpass', 1800, 1.2, undefined, this.radio);
+        this.radioNext += RADIO_GAP; this.radioPos = 0; this.radioSong++;
+        continue;
+      }
+      const [note, len, chord] = song[this.radioPos];
       const night = this.layer === 1 && mode === 'play';
       const k = night ? 0.79 : 1, slow = night ? 1.25 : 1;
       const t0 = this.radioNext, dur = len * beat * slow;
@@ -443,14 +454,56 @@ const audio = {
 };
 // [melody MIDI note or 0, length in beats, chord at the bar start: [bass, chord tone, chord tone]]
 const Dm = [50, 65, 69], Gm = [43, 62, 67], A7 = [45, 61, 67], F = [41, 60, 65], Bb = [46, 62, 65];
-const RADIO = [
-  [74, 1, Dm], [77, 0.5], [76, 0.5], [74, 1], [69, 2, Dm], [65, 1],
-  [67, 1, Gm], [69, 0.5], [70, 0.5], [72, 1], [69, 3, F],
-  [70, 1, Bb], [69, 0.5], [67, 0.5], [65, 1], [64, 2, A7], [69, 1],
-  [74, 1, Dm], [73, 0.5], [76, 0.5], [74, 1], [74, 3, Dm],
-  [69, 1, F], [72, 1], [77, 1], [76, 2, A7], [73, 1],
-  [74, 1, Dm], [70, 1], [67, 1], [69, 3, A7], [0, 3, Dm],
+// Four short waltzes on the night radio, all original, all in 3/4: oom on the first beat, pa-pa on two and three.
+const C7 = [48, 64, 70], Am = [45, 64, 69], E7 = [40, 62, 68], Cmaj = [48, 64, 67], D = [50, 66, 69], G = [43, 62, 67], Bm = [47, 62, 66];
+const RADIO_SONGS = [
+  // Canzone della notte (D minor): the tune the fab has always had.
+  [
+    [74, 1, Dm], [77, 0.5], [76, 0.5], [74, 1], [69, 2, Dm], [65, 1],
+    [67, 1, Gm], [69, 0.5], [70, 0.5], [72, 1], [69, 3, F],
+    [70, 1, Bb], [69, 0.5], [67, 0.5], [65, 1], [64, 2, A7], [69, 1],
+    [74, 1, Dm], [73, 0.5], [76, 0.5], [74, 1], [74, 3, Dm],
+    [69, 1, F], [72, 1], [77, 1], [76, 2, A7], [73, 1],
+    [74, 1, Dm], [70, 1], [67, 1], [69, 3, A7], [0, 3, Dm],
+  ],
+  // Valzer del lago (F major): a little lighter, for the first hours.
+  [
+    [72, 1, F], [69, 1], [72, 1], [77, 2, F], [76, 1],
+    [74, 1, C7], [72, 1], [70, 1], [67, 2, C7], [72, 1],
+    [74, 1, Bb], [72, 1], [70, 1], [69, 2, F], [65, 1],
+    [67, 1, C7], [69, 1], [70, 1], [65, 3, F],
+    [69, 1, Dm], [74, 1], [77, 1], [76, 2, Dm], [74, 1],
+    [70, 1, Gm], [74, 1], [72, 1], [70, 2, C7], [69, 1],
+    [72, 1, F], [69, 1], [67, 1], [65, 1, Bb], [70, 1], [69, 1],
+    [67, 2, C7], [64, 1], [65, 3, F],
+  ],
+  // Notturno (A minor): slower in feeling, for the deep of the night.
+  [
+    [76, 2, Am], [72, 1], [71, 1, Am], [72, 1], [74, 1],
+    [77, 2, Dm], [74, 1], [71, 3, E7],
+    [72, 1, Am], [71, 1], [69, 1], [74, 2, Dm], [72, 1],
+    [71, 1, E7], [69, 1], [68, 1], [69, 3, Am],
+    [72, 2, Cmaj], [76, 1], [79, 2, Cmaj], [76, 1],
+    [77, 1, Dm], [76, 1], [74, 1], [72, 3, Am],
+    [74, 1, Dm], [72, 1], [71, 1], [72, 2, Am], [69, 1],
+    [71, 2, E7], [68, 1], [69, 3, Am],
+  ],
+  // Mattino (D major): the first light over the lake, for the last hour.
+  [
+    [69, 1, D], [74, 1], [78, 1], [76, 2, D], [74, 1],
+    [73, 1, A7], [76, 1], [79, 1], [78, 2, A7], [76, 1],
+    [74, 1, G], [71, 1], [74, 1], [78, 2, D], [74, 1],
+    [76, 1, A7], [73, 1], [69, 1], [74, 3, D],
+    [71, 1, Bm], [74, 1], [78, 1], [79, 2, G], [78, 1],
+    [76, 1, D], [74, 1], [73, 1], [71, 2, A7], [69, 1],
+    [71, 1, G], [74, 1], [79, 1], [78, 2, D], [74, 1],
+    [76, 2, A7], [73, 1], [74, 3, D],
+  ],
 ];
+// Seconds of drifting static between two songs.
+const RADIO_GAP = 4.5;
+// Which song each hour tunes in to: 22:00 the lake waltz, the deep night the notturno, 05:00 the morning.
+const HOUR_SONG = [1, 0, 2, 0, 1, 2, 0, 3];
 
 // Syllables of an announcement: one per vowel, a hiss for s, z, c, f, pauses at spaces and punctuation.
 const PA_START = 1.4;
@@ -1011,6 +1064,7 @@ function updateShower() {
 // After a death the hour resumes at the last process step; the previous shift returns to its posts.
 function startLevel(i, resume = false) {
   introMode = false; audio.rain(0); pendingMode = null; waitKey = false;
+  if (!resume) audio.radioHour(i);
   levelIndex = i; mode = 'play'; stepFrame = 0; fx = 0; deadT = 0;
   if (resume && checkpoint) {
     state = C.clone(checkpoint);
@@ -2111,7 +2165,7 @@ if (new URLSearchParams(location.search).has('test')) {
     finale: () => { mode = 'finale'; finT = 0; }, get finT() { return finT; }, set finT(v) { finT = v; },
     epilogue: () => { mode = 'epilogue'; epiT = 0; }, get epiT() { return epiT; }, set epiT(v) { epiT = v; }, found,
     process: (type, tt) => { procType = type; procT = tt; mode = 'process'; },
-    setLayer: l => audio.setLayer(l), lang: l => { lang = l; applyLanguage(); },
+    setLayer: l => audio.setLayer(l), audio, lang: l => { lang = l; applyLanguage(); },
     get paNow() { return paNow; }, get paT() { return paT; }, set paT(v) { paT = v; }, get scare() { return scare; }, get noteT() { return noteT; }, set noteT(v) { noteT = v; },
     pa: i => startPA(LEVELS[levelIndex].pa[i]), setMode: m => { mode = m; }, calm: () => { fx = 0; shake = 0; },
     dead: (cause, tt) => { state.cause = cause; mode = 'dead'; deadT = tt; },
